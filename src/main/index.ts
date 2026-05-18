@@ -1,11 +1,25 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
-import { join } from 'path'
+import { app, shell, BrowserWindow, ipcMain, net, protocol } from 'electron'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { ARTWORK_PROTOCOL, artworkUrlToPath, isAllowedArtworkPath } from './library/artwork-url'
 import { createLibraryService } from './library/service'
 
 const interfaceUrl = process.env.INTERFACE_DEV_URL
 const libraryService = createLibraryService()
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: ARTWORK_PROTOCOL,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+])
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -60,6 +74,15 @@ app.whenReady().then(() => {
   // see https://github.com/alex8088/electron-toolkit/tree/master/packages/utils
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+  })
+
+  protocol.handle(ARTWORK_PROTOCOL, (request) => {
+    const artworkPath = artworkUrlToPath(request.url)
+    if (!artworkPath || !isAllowedArtworkPath(artworkPath)) {
+      return new Response('Artwork not found.', { status: 404 })
+    }
+
+    return net.fetch(pathToFileURL(artworkPath).toString())
   })
 
   ipcMain.removeHandler('library:list-games')

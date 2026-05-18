@@ -63,7 +63,10 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
       message: 'Finalizing your local game library.'
     })
 
-    cachedGames = allGames.flat().sort((left, right) => left.title.localeCompare(right.title))
+    const scannedGames = allGames.flat()
+    cachedGames = dedupeGameRecords(scannedGames).sort((left, right) =>
+      left.title.localeCompare(right.title)
+    )
     const libraryGames = cachedGames.map(toLibraryGame)
 
     emitProgress({
@@ -200,8 +203,40 @@ function toLibraryGame(game: DiscoveredGameRecord): LibraryGame {
     title: game.title,
     source: game.source,
     installState: game.installState,
+    artwork: game.artwork,
     executablePath: game.executablePath,
     executableConfidence: game.executableConfidence,
     launchable: game.launchStrategy !== null
   }
+}
+
+function dedupeGameRecords(games: DiscoveredGameRecord[]): DiscoveredGameRecord[] {
+  const recordsById = new Map<string, DiscoveredGameRecord>()
+
+  for (const game of games) {
+    const existingGame = recordsById.get(game.id)
+    if (!existingGame || shouldReplaceGameRecord(existingGame, game)) {
+      recordsById.set(game.id, game)
+    }
+  }
+
+  return Array.from(recordsById.values())
+}
+
+function shouldReplaceGameRecord(
+  existingGame: DiscoveredGameRecord,
+  nextGame: DiscoveredGameRecord
+): boolean {
+  return getGameRecordQualityScore(nextGame) > getGameRecordQualityScore(existingGame)
+}
+
+function getGameRecordQualityScore(game: DiscoveredGameRecord): number {
+  const confidenceScore = {
+    high: 4,
+    medium: 3,
+    low: 2,
+    unresolved: 1
+  }[game.executableConfidence]
+
+  return (game.launchStrategy ? 100 : 0) + (game.executablePath ? 10 : 0) + confidenceScore
 }

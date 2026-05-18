@@ -1,8 +1,12 @@
 import { EventEmitter } from 'node:events'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it } from 'bun:test'
 
 import { createLibraryService } from './service'
+import { createSteamLocalSource } from './sources/steam-local'
 import {
   EXECUTABLE_CONFIDENCE,
   INSTALL_STATES,
@@ -13,6 +17,14 @@ import {
   type DiscoveredGameRecord,
   type LibrarySource
 } from './types'
+
+const tempRoots: string[] = []
+
+afterEach(async () => {
+  await Promise.all(
+    tempRoots.splice(0).map((tempRoot) => rm(tempRoot, { force: true, recursive: true }))
+  )
+})
 
 class FakeChildProcess extends EventEmitter {
   unrefCallCount = 0
@@ -163,4 +175,133 @@ describe('createLibraryService', () => {
       total: 1
     })
   })
+
+  it('deduplicates discovered games by stable game id before returning them', async () => {
+    const weakerDuplicate = createSteamGame({
+      id: 'steam:870780',
+      title: 'Control Ultimate Edition',
+      installDirectory: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Control',
+      executablePath: undefined,
+      executableConfidence: EXECUTABLE_CONFIDENCE.unresolved
+    })
+    const strongerDuplicate = createSteamGame({
+      id: 'steam:870780',
+      title: 'Control Ultimate Edition',
+      installDirectory: 'D:\\Steam\\steamapps\\common\\Control',
+      executablePath: 'D:\\Steam\\steamapps\\common\\Control\\Control.exe',
+      executableConfidence: EXECUTABLE_CONFIDENCE.high
+    })
+    const service = createLibraryService({
+      sources: [
+        createSource([
+          weakerDuplicate,
+          strongerDuplicate,
+          createSteamGame({
+            id: 'steam:1091500',
+            title: 'Cyberpunk 2077'
+          })
+        ])
+      ]
+    })
+
+    const games = await service.refreshGames()
+
+    expect(games.map((game) => game.id)).toEqual(['steam:870780', 'steam:1091500'])
+    expect(games.find((game) => game.id === 'steam:870780')).toMatchObject({
+      executablePath: 'D:\\Steam\\steamapps\\common\\Control\\Control.exe',
+      executableConfidence: EXECUTABLE_CONFIDENCE.high
+    })
+    expect(service.getProgress()).toMatchObject({
+      phase: LIBRARY_SCAN_PHASES.complete,
+      current: 2,
+      total: 2
+    })
+  })
+
+  it('deduplicates duplicate Steam manifests discovered across multiple library folders', async () => {
+    const firstLibraryPath = await createSteamLibraryPath('SteamLibraryA')
+    const secondLibraryPath = await createSteamLibraryPath('SteamLibraryB')
+    const thirdLibraryPath = await createSteamLibraryPath('SteamLibraryC')
+
+    await writeSteamGameFixture({
+      libraryPath: firstLibraryPath,
+      appId: '870780',
+      title: 'Control Ultimate Edition',
+      installDirectoryName: 'Control'
+    })
+    await writeSteamGameFixture({
+      libraryPath: secondLibraryPath,
+      appId: '870780',
+      title: 'Control Ultimate Edition',
+      installDirectoryName: 'Control'
+    })
+    await writeSteamGameFixture({
+      libraryPath: thirdLibraryPath,
+      appId: '1091500',
+      title: 'Cyberpunk 2077',
+      installDirectoryName: 'Cyberpunk 2077'
+    })
+
+    const service = createLibraryService({
+      sources: [
+        createSteamLocalSource({
+          platform: 'win32',
+          discoverInstallContext: async () => ({
+            steamRoot: 'C:\\Program Files (x86)\\Steam',
+            steamExecutablePath: 'C:\\Program Files (x86)\\Steam\\steam.exe',
+            libraryPaths: [firstLibraryPath, secondLibraryPath, thirdLibraryPath]
+          }),
+          async resolveExecutable({ installDirectory }) {
+            return {
+              executablePath: join(installDirectory, 'Game.exe'),
+              confidence: EXECUTABLE_CONFIDENCE.high
+            }
+          }
+        })
+      ]
+    })
+
+    const games = await service.refreshGames()
+
+    expect(games.map((game) => game.id)).toEqual(['steam:870780', 'steam:1091500'])
+    expect(games.map((game) => game.title)).toEqual(['Control Ultimate Edition', 'Cyberpunk 2077'])
+    expect(service.getProgress()).toEqual({
+      phase: LIBRARY_SCAN_PHASES.complete,
+      message: 'Loaded 2 local games.',
+      current: 2,
+      total: 2
+    })
+  })
 })
+
+async function createSteamLibraryPath(name: string): Promise<string> {
+  const tempRoot = await mkdtemp(join(tmpdir(), 'nexus-library-service-'))
+  tempRoots.push(tempRoot)
+
+  const libraryPath = join(tempRoot, name)
+  await mkdir(join(libraryPath, 'steamapps', 'common'), { recursive: true })
+  return libraryPath
+}
+
+async function writeSteamGameFixture(options: {
+  libraryPath: string
+  appId: string
+  title: string
+  installDirectoryName: string
+}): Promise<void> {
+  const steamAppsDirectory = join(options.libraryPath, 'steamapps')
+  const installDirectory = join(steamAppsDirectory, 'common', options.installDirectoryName)
+
+  await mkdir(installDirectory, { recursive: true })
+  await writeFile(join(installDirectory, 'Game.exe'), Buffer.alloc(10))
+  await writeFile(
+    join(steamAppsDirectory, `appmanifest_${options.appId}.acf`),
+    `"AppState"
+{
+  "appid" "${options.appId}"
+  "name" "${options.title}"
+  "installdir" "${options.installDirectoryName}"
+}
+`
+  )
+}

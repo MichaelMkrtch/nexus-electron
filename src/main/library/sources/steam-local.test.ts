@@ -1,9 +1,10 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { afterEach, describe, expect, it } from 'bun:test'
 
+import { pathToArtworkUrl } from '../artwork-url'
 import {
   createSteamLocalSource,
   parseSteamLibraryPaths,
@@ -232,6 +233,111 @@ describe('createSteamLocalSource', () => {
 
     expect(resolveCalls).toBe(2)
   })
+
+  it('attaches Steam cached cover and hero artwork by app id from flat cache files', async () => {
+    const { libraryPath, installContext } = await createSteamLibraryFixture()
+    const coverPath = join(
+      installContext.steamRoot,
+      'appcache',
+      'librarycache',
+      '1091500_library_600x900.jpg'
+    )
+    const heroPath = join(
+      installContext.steamRoot,
+      'appcache',
+      'librarycache',
+      '1091500_library_hero.jpg'
+    )
+
+    await writeManifest({
+      libraryPath,
+      appId: '1091500',
+      title: 'Cyberpunk 2077',
+      installDirectoryName: 'Cyberpunk 2077'
+    })
+    await mkdir(join(installContext.steamRoot, 'appcache', 'librarycache'), { recursive: true })
+    await writeFile(coverPath, Buffer.alloc(10))
+    await writeFile(heroPath, Buffer.alloc(10))
+
+    const source = createSteamLocalSource({
+      platform: 'win32',
+      discoverInstallContext: async () => installContext,
+      async resolveExecutable() {
+        return {
+          executablePath: join(
+            libraryPath,
+            'steamapps',
+            'common',
+            'Cyberpunk 2077',
+            'Cyberpunk2077.exe'
+          ),
+          confidence: 'high'
+        }
+      }
+    })
+
+    const games = await source.listGames()
+
+    expect(games[0]?.artwork).toEqual({
+      coverUrl: pathToArtworkUrl(coverPath),
+      heroUrl: pathToArtworkUrl(heroPath)
+    })
+  })
+
+  it('attaches Steam cached cover and hero artwork from app-specific hashed cache folders', async () => {
+    const { libraryPath, installContext } = await createSteamLibraryFixture()
+    const coverPath = join(
+      installContext.steamRoot,
+      'appcache',
+      'librarycache',
+      '1091500',
+      'cover-hash',
+      'library_capsule.jpg'
+    )
+    const heroPath = join(
+      installContext.steamRoot,
+      'appcache',
+      'librarycache',
+      '1091500',
+      'hero-hash',
+      'library_hero.jpg'
+    )
+
+    await writeManifest({
+      libraryPath,
+      appId: '1091500',
+      title: 'Cyberpunk 2077',
+      installDirectoryName: 'Cyberpunk 2077'
+    })
+    await mkdir(dirname(coverPath), { recursive: true })
+    await mkdir(dirname(heroPath), { recursive: true })
+    await writeFile(coverPath, Buffer.alloc(10))
+    await writeFile(heroPath, Buffer.alloc(10))
+
+    const source = createSteamLocalSource({
+      platform: 'win32',
+      discoverInstallContext: async () => installContext,
+      async resolveExecutable() {
+        return {
+          executablePath: join(
+            libraryPath,
+            'steamapps',
+            'common',
+            'Cyberpunk 2077',
+            'Cyberpunk2077.exe'
+          ),
+          confidence: 'high'
+        }
+      }
+    })
+
+    const games = await source.listGames()
+
+    expect(games[0]?.artwork).toEqual({
+      coverUrl: pathToArtworkUrl(coverPath),
+      heroUrl: pathToArtworkUrl(heroPath)
+    })
+  })
 })
 
 async function createSteamLibraryFixture(): Promise<{
@@ -245,11 +351,13 @@ async function createSteamLibraryFixture(): Promise<{
   const tempRoot = await mkdtemp(join(tmpdir(), 'nexus-steam-source-'))
   tempRoots.push(tempRoot)
 
+  const steamRoot = join(tempRoot, 'Steam')
   const libraryPath = join(tempRoot, 'SteamLibrary')
   const steamAppsDirectory = join(libraryPath, 'steamapps')
   const gameDirectory = join(steamAppsDirectory, 'common', 'Cyberpunk 2077')
 
   await mkdir(gameDirectory, { recursive: true })
+  await mkdir(join(steamRoot, 'steamapps'), { recursive: true })
   await mkdir(join(steamAppsDirectory, 'common', 'Cyberpunk 2077 Soundtrack'), {
     recursive: true
   })
@@ -258,8 +366,8 @@ async function createSteamLibraryFixture(): Promise<{
   return {
     libraryPath,
     installContext: {
-      steamRoot: 'C:\\Program Files (x86)\\Steam',
-      steamExecutablePath: 'C:\\Program Files (x86)\\Steam\\steam.exe',
+      steamRoot,
+      steamExecutablePath: join(steamRoot, 'steam.exe'),
       libraryPaths: [libraryPath]
     }
   }

@@ -55,9 +55,15 @@ export type DiscoveredGameRecord = {
   source: LibrarySourceId
   installState: InstallState
   installDirectory: string
+  artwork?: LibraryGameArtwork
   executablePath?: string
   executableConfidence: ExecutableConfidence
   launchStrategy: LaunchStrategy | null
+}
+
+export type LibraryGameArtwork = {
+  coverUrl?: string
+  heroUrl?: string
 }
 
 export type LibraryGame = {
@@ -65,6 +71,7 @@ export type LibraryGame = {
   title: string
   source: LibrarySourceId
   installState: InstallState
+  artwork?: LibraryGameArtwork
   executablePath?: string
   executableConfidence: ExecutableConfidence
   launchable: boolean

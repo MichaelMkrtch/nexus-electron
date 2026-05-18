@@ -1,8 +1,32 @@
-import { contextBridge } from 'electron'
+import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { LaunchGameResult, LibraryGame, LibraryScanProgress } from '../main/library/types'
 
 // Custom APIs for renderer
-const api = {}
+const api = {
+  library: {
+    listGames: () => ipcRenderer.invoke('library:list-games') as Promise<LibraryGame[]>,
+    refreshGames: () => ipcRenderer.invoke('library:refresh-games') as Promise<LibraryGame[]>,
+    getScanProgress: () =>
+      ipcRenderer.invoke('library:get-scan-progress') as Promise<LibraryScanProgress>,
+    onScanProgress: (listener: (progress: LibraryScanProgress) => void): (() => void) => {
+      const handleProgress = (
+        _event: Electron.IpcRendererEvent,
+        progress: LibraryScanProgress
+      ): void => {
+        listener(progress)
+      }
+
+      ipcRenderer.on('library:scan-progress', handleProgress)
+
+      return () => {
+        ipcRenderer.off('library:scan-progress', handleProgress)
+      }
+    },
+    launchGame: (gameId: string) =>
+      ipcRenderer.invoke('library:launch-game', gameId) as Promise<LaunchGameResult>
+  }
+}
 
 // Use `contextBridge` APIs to expose Electron APIs to
 // renderer only if context isolation is enabled, otherwise

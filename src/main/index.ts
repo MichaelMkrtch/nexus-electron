@@ -2,8 +2,10 @@ import { app, shell, BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { createLibraryService } from './library/service'
 
 const interfaceUrl = process.env.INTERFACE_DEV_URL
+const libraryService = createLibraryService()
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -25,6 +27,15 @@ function createWindow(): void {
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  const unsubscribeFromLibraryProgress = libraryService.subscribeToProgress((progress) => {
+    if (mainWindow.isDestroyed()) return
+    mainWindow.webContents.send('library:scan-progress', progress)
+  })
+
+  mainWindow.on('closed', () => {
+    unsubscribeFromLibraryProgress()
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -51,8 +62,17 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  ipcMain.removeHandler('library:list-games')
+  ipcMain.removeHandler('library:refresh-games')
+  ipcMain.removeHandler('library:launch-game')
+  ipcMain.removeHandler('library:get-scan-progress')
+
+  ipcMain.handle('library:list-games', () => libraryService.listGames())
+  ipcMain.handle('library:refresh-games', () => libraryService.refreshGames())
+  ipcMain.handle('library:launch-game', (_event, gameId: string) =>
+    libraryService.launchGame(gameId)
+  )
+  ipcMain.handle('library:get-scan-progress', () => libraryService.getProgress())
 
   createWindow()
 

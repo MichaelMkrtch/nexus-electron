@@ -8,10 +8,11 @@
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
+    "test": "bun test",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "bun run typecheck:node && bun run typecheck:web",
-    "verify": "bun run lint && bun run typecheck",
+    "verify": "bun run lint && bun run typecheck && bun run test",
     "start": "electron-vite preview",
     "dev": "concurrently -k \"bun dev:interface\" \"bun dev:electron\"",
     "dev:interface": "cd ../interface && bun dev -- --host 127.0.0.1 --port 5173",

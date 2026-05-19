@@ -66,6 +66,18 @@ export type LibraryGameArtwork = {
   heroUrl?: string
 }
 
+export type LibraryArtworkOverrideKind = 'cover' | 'background'
+
+export type LibraryArtworkOverride = {
+  gameId: string
+  kind: LibraryArtworkOverrideKind
+  imageUrl: string
+}
+
+export type LibraryArtworkOverrideStore = {
+  listByGameIds: (gameIds: string[]) => LibraryArtworkOverride[]
+}
+
 export type LibraryGame = {
   id: string
   title: string

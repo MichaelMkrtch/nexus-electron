@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { SetArtworkOverrideResult } from '../main/artwork/overrides'
 import type { ListSquareGridOptionsResult } from '../main/artwork/steamgriddb'
 import type { LaunchGameResult, LibraryGame, LibraryScanProgress } from '../main/library/types'
 
@@ -32,7 +33,24 @@ const api = {
       ipcRenderer.invoke(
         'artwork:list-square-grid-options',
         gameId
-      ) as Promise<ListSquareGridOptionsResult>
+      ) as Promise<ListSquareGridOptionsResult>,
+    pickLocalImageOverride: (gameId: string, kind: 'cover' | 'background') =>
+      ipcRenderer.invoke(
+        'artwork:pick-local-image-override',
+        gameId,
+        kind
+      ) as Promise<SetArtworkOverrideResult>,
+    setSteamGridDbImageOverride: (options: {
+      gameId: string
+      kind: 'cover' | 'background'
+      imageUrl: string
+      imageId?: number | string
+      originalFileName?: string
+    }) =>
+      ipcRenderer.invoke(
+        'artwork:set-steamgriddb-image-override',
+        options
+      ) as Promise<SetArtworkOverrideResult>
   }
 }
 

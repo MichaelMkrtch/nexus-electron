@@ -34,4 +34,22 @@ describe('artwork url helpers', () => {
       )
     ).toBe(false)
   })
+
+  it('allows image files from explicit app-managed artwork directories', () => {
+    const managedArtworkDirectory = join('C:\\Users\\Michael\\AppData\\Roaming\\nexus', 'artwork')
+
+    expect(
+      isAllowedArtworkPath(
+        join(managedArtworkDirectory, 'overrides', 'steam_1091500', 'cover.png'),
+        {
+          allowedDirectories: [managedArtworkDirectory]
+        }
+      )
+    ).toBe(true)
+    expect(
+      isAllowedArtworkPath(join(managedArtworkDirectory, '..', 'secrets', 'key.txt'), {
+        allowedDirectories: [managedArtworkDirectory]
+      })
+    ).toBe(false)
+  })
 })

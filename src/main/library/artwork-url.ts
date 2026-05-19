@@ -1,4 +1,4 @@
-import { normalize, sep } from 'node:path'
+import { normalize, relative, resolve, sep } from 'node:path'
 
 export const ARTWORK_PROTOCOL = 'nexus-artwork'
 
@@ -32,15 +32,33 @@ export function artworkUrlToPath(url: string): string | undefined {
   }
 }
 
-export function isAllowedArtworkPath(path: string): boolean {
+export function isAllowedArtworkPath(
+  path: string,
+  options: {
+    allowedDirectories?: string[]
+  } = {}
+): boolean {
   const normalizedPath = normalize(path)
   const lowercasePath = normalizedPath.toLowerCase()
 
-  if (!lowercasePath.includes(STEAM_LIBRARY_CACHE_SEGMENT)) {
+  if (!hasSupportedArtworkExtension(lowercasePath)) {
     return false
   }
 
-  return Array.from(SUPPORTED_ARTWORK_EXTENSIONS).some((extension) =>
-    lowercasePath.endsWith(extension)
+  if (lowercasePath.includes(STEAM_LIBRARY_CACHE_SEGMENT)) {
+    return true
+  }
+
+  return (options.allowedDirectories ?? []).some((directory) =>
+    isPathInsideDirectory(normalizedPath, directory)
   )
+}
+
+function hasSupportedArtworkExtension(path: string): boolean {
+  return Array.from(SUPPORTED_ARTWORK_EXTENSIONS).some((extension) => path.endsWith(extension))
+}
+
+function isPathInsideDirectory(path: string, directory: string): boolean {
+  const relativePath = relative(resolve(directory), resolve(path))
+  return relativePath === '' || (!relativePath.startsWith('..') && !relativePath.includes(':'))
 }

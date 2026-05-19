@@ -1,4 +1,5 @@
 import { ElectronAPI } from '@electron-toolkit/preload'
+import type { SetArtworkOverrideResult } from '../main/artwork/overrides'
 import type { ListSquareGridOptionsResult } from '../main/artwork/steamgriddb'
 import type { LaunchGameResult, LibraryGame, LibraryScanProgress } from '../main/library/types'
 
@@ -12,6 +13,17 @@ type NexusApi = {
   }
   artwork: {
     listSquareGridOptions: (gameId: string) => Promise<ListSquareGridOptionsResult>
+    pickLocalImageOverride: (
+      gameId: string,
+      kind: 'cover' | 'background'
+    ) => Promise<SetArtworkOverrideResult>
+    setSteamGridDbImageOverride: (options: {
+      gameId: string
+      kind: 'cover' | 'background'
+      imageUrl: string
+      imageId?: number | string
+      originalFileName?: string
+    }) => Promise<SetArtworkOverrideResult>
   }
 }
 

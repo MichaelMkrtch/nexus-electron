@@ -218,6 +218,45 @@ describe('createLibraryService', () => {
     })
   })
 
+  it('applies custom artwork overrides over scanned artwork when returning library games', async () => {
+    const service = createLibraryService({
+      sources: [
+        createSource([
+          createSteamGame({
+            artwork: {
+              coverUrl: 'nexus-artwork://local/scanned-cover',
+              heroUrl: 'nexus-artwork://local/scanned-hero'
+            }
+          })
+        ])
+      ],
+      artworkOverrides: {
+        listByGameIds(gameIds) {
+          expect(gameIds).toEqual(['steam:1091500'])
+          return [
+            {
+              gameId: 'steam:1091500',
+              kind: 'cover',
+              imageUrl: 'nexus-artwork://local/custom-cover'
+            },
+            {
+              gameId: 'steam:1091500',
+              kind: 'background',
+              imageUrl: 'nexus-artwork://local/custom-background'
+            }
+          ]
+        }
+      }
+    })
+
+    const games = await service.refreshGames()
+
+    expect(games[0]?.artwork).toEqual({
+      coverUrl: 'nexus-artwork://local/custom-cover',
+      heroUrl: 'nexus-artwork://local/custom-background'
+    })
+  })
+
   it('deduplicates duplicate Steam manifests discovered across multiple library folders', async () => {
     const firstLibraryPath = await createSteamLibraryPath('SteamLibraryA')
     const secondLibraryPath = await createSteamLibraryPath('SteamLibraryB')

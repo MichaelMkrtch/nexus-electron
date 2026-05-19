@@ -6,6 +6,8 @@ import {
   LAUNCH_STRATEGIES,
   type DiscoveredGameRecord,
   type LaunchGameResult,
+  type LibraryArtworkOverride,
+  type LibraryArtworkOverrideStore,
   type LibraryGame,
   type LibraryScanProgress,
   type LibrarySource
@@ -16,17 +18,21 @@ type SpawnProcess = typeof spawn
 type CreateLibraryServiceOptions = {
   sources?: LibrarySource[]
   spawnProcess?: SpawnProcess
+  artworkOverrides?: LibraryArtworkOverrideStore
 }
 
-export function createLibraryService(options: CreateLibraryServiceOptions = {}): {
+export type LibraryService = {
   listGames: () => Promise<LibraryGame[]>
   refreshGames: () => Promise<LibraryGame[]>
   launchGame: (gameId: string) => Promise<LaunchGameResult>
   getProgress: () => LibraryScanProgress
   subscribeToProgress: (listener: (progress: LibraryScanProgress) => void) => () => void
-} {
+}
+
+export function createLibraryService(options: CreateLibraryServiceOptions = {}): LibraryService {
   const sources = options.sources ?? [createSteamLocalSource()]
   const spawnProcess = options.spawnProcess ?? spawn
+  const artworkOverrides = options.artworkOverrides
   let cachedGames: DiscoveredGameRecord[] = []
   let currentProgress: LibraryScanProgress = {
     phase: LIBRARY_SCAN_PHASES.idle,
@@ -67,7 +73,7 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     cachedGames = dedupeGameRecords(scannedGames).sort((left, right) =>
       left.title.localeCompare(right.title)
     )
-    const libraryGames = cachedGames.map(toLibraryGame)
+    const libraryGames = buildLibraryGames()
 
     emitProgress({
       phase: LIBRARY_SCAN_PHASES.complete,
@@ -90,7 +96,7 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
         current: cachedGames.length,
         total: cachedGames.length
       })
-      return cachedGames.map(toLibraryGame)
+      return buildLibraryGames()
     }
 
     return refreshGames()
@@ -151,6 +157,11 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     }
   }
 
+  function buildLibraryGames(): LibraryGame[] {
+    const overridesByGameId = getArtworkOverridesByGameId(cachedGames, artworkOverrides)
+    return cachedGames.map((game) => toLibraryGame(game, overridesByGameId.get(game.id)))
+  }
+
   async function getGameById(gameId: string): Promise<DiscoveredGameRecord | undefined> {
     if (cachedGames.length === 0) {
       await refreshGames()
@@ -197,17 +208,47 @@ async function spawnDetachedProcess(options: {
   })
 }
 
-function toLibraryGame(game: DiscoveredGameRecord): LibraryGame {
+function toLibraryGame(
+  game: DiscoveredGameRecord,
+  artworkOverrides: LibraryArtworkOverride[] = []
+): LibraryGame {
+  const artwork = { ...game.artwork }
+
+  for (const override of artworkOverrides) {
+    if (override.kind === 'cover') {
+      artwork.coverUrl = override.imageUrl
+    } else if (override.kind === 'background') {
+      artwork.heroUrl = override.imageUrl
+    }
+  }
+
   return {
     id: game.id,
     title: game.title,
     source: game.source,
     installState: game.installState,
-    artwork: game.artwork,
+    artwork: Object.keys(artwork).length > 0 ? artwork : undefined,
     executablePath: game.executablePath,
     executableConfidence: game.executableConfidence,
     launchable: game.launchStrategy !== null
   }
+}
+
+function getArtworkOverridesByGameId(
+  games: DiscoveredGameRecord[],
+  store: LibraryArtworkOverrideStore | undefined
+): Map<string, LibraryArtworkOverride[]> {
+  const overridesByGameId = new Map<string, LibraryArtworkOverride[]>()
+  if (!store) return overridesByGameId
+
+  const overrides = store.listByGameIds(games.map((game) => game.id))
+  for (const override of overrides) {
+    const gameOverrides = overridesByGameId.get(override.gameId) ?? []
+    gameOverrides.push(override)
+    overridesByGameId.set(override.gameId, gameOverrides)
+  }
+
+  return overridesByGameId
 }
 
 function dedupeGameRecords(games: DiscoveredGameRecord[]): DiscoveredGameRecord[] {

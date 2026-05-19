@@ -1,14 +1,16 @@
-import { app, shell, BrowserWindow, ipcMain, net, protocol } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, net, protocol, dialog } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { createArtworkOverrideService } from './artwork/overrides'
+import { createArtworkOverrideStore } from './artwork/overrides-store'
 import { createSteamGridDbApiKeyLoader, createSteamGridDbClient } from './artwork/steamgriddb'
+import { createNexusDatabase } from './database/client'
 import { ARTWORK_PROTOCOL, artworkUrlToPath, isAllowedArtworkPath } from './library/artwork-url'
-import { createLibraryService } from './library/service'
+import { createLibraryService, type LibraryService } from './library/service'
 
 const interfaceUrl = process.env.INTERFACE_DEV_URL
-const libraryService = createLibraryService()
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -22,7 +24,7 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-function createWindow(): void {
+function createWindow(libraryService: LibraryService): void {
   const mainWindow = new BrowserWindow({
     show: false,
     frame: false,
@@ -69,8 +71,19 @@ function createWindow(): void {
 app.whenReady().then(() => {
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
+  const userDataPath = app.getPath('userData')
+  const database = createNexusDatabase(userDataPath)
+  const artworkOverrideStore = createArtworkOverrideStore(database)
+  const artworkOverrideService = createArtworkOverrideService({
+    userDataPath,
+    store: artworkOverrideStore,
+    dialog
+  })
+  const libraryService = createLibraryService({
+    artworkOverrides: artworkOverrideService
+  })
   const steamGridDbClient = createSteamGridDbClient({
-    getApiKey: createSteamGridDbApiKeyLoader(() => app.getPath('userData'))
+    getApiKey: createSteamGridDbApiKeyLoader(() => userDataPath)
   })
 
   // Default open or close DevTools by F12 in development
@@ -82,7 +95,12 @@ app.whenReady().then(() => {
 
   protocol.handle(ARTWORK_PROTOCOL, (request) => {
     const artworkPath = artworkUrlToPath(request.url)
-    if (!artworkPath || !isAllowedArtworkPath(artworkPath)) {
+    if (
+      !artworkPath ||
+      !isAllowedArtworkPath(artworkPath, {
+        allowedDirectories: [artworkOverrideService.storageRoot]
+      })
+    ) {
       return new Response('Artwork not found.', { status: 404 })
     }
 
@@ -94,6 +112,8 @@ app.whenReady().then(() => {
   ipcMain.removeHandler('library:launch-game')
   ipcMain.removeHandler('library:get-scan-progress')
   ipcMain.removeHandler('artwork:list-square-grid-options')
+  ipcMain.removeHandler('artwork:pick-local-image-override')
+  ipcMain.removeHandler('artwork:set-steamgriddb-image-override')
 
   ipcMain.handle('library:list-games', () => libraryService.listGames())
   ipcMain.handle('library:refresh-games', () => libraryService.refreshGames())
@@ -104,13 +124,31 @@ app.whenReady().then(() => {
   ipcMain.handle('artwork:list-square-grid-options', (_event, gameId: string) =>
     steamGridDbClient.listSquareGridOptions(gameId)
   )
+  ipcMain.handle(
+    'artwork:pick-local-image-override',
+    (_event, gameId: string, kind: 'cover' | 'background') =>
+      artworkOverrideService.pickLocalImageOverride(gameId, kind)
+  )
+  ipcMain.handle(
+    'artwork:set-steamgriddb-image-override',
+    (
+      _event,
+      options: {
+        gameId: string
+        kind: 'cover' | 'background'
+        imageUrl: string
+        imageId?: number | string
+        originalFileName?: string
+      }
+    ) => artworkOverrideService.setSteamGridDbImageOverride(options)
+  )
 
-  createWindow()
+  createWindow(libraryService)
 
   app.on('activate', function () {
     // On macOS it's common to re-create a window in the app when the
     // dock icon is clicked and there are no other windows open.
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow(libraryService)
   })
 })
 

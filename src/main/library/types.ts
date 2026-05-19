@@ -10,7 +10,8 @@ export const EXECUTABLE_CONFIDENCE = {
 } as const
 
 export const INSTALL_STATES = {
-  installed: 'installed'
+  installed: 'installed',
+  missing: 'missing'
 } as const
 
 export const LAUNCH_STRATEGIES = {
@@ -78,15 +79,36 @@ export type LibraryArtworkOverrideStore = {
   listByGameIds: (gameIds: string[]) => LibraryArtworkOverride[]
 }
 
+export type PersistedGameRecord = DiscoveredGameRecord & {
+  hidden: boolean
+  lastPlayedAt?: string
+  firstDiscoveredAt: string
+  lastScannedAt: string
+  lastSeenInstalledAt?: string
+  missingSince?: string
+  updatedAt: string
+}
+
+export type LibraryGameStore = {
+  list: () => PersistedGameRecord[]
+  replaceScannedGames: (games: DiscoveredGameRecord[]) => PersistedGameRecord[]
+  markPlayed: (gameId: string, playedAt: string) => void
+}
+
 export type LibraryGame = {
   id: string
   title: string
   source: LibrarySourceId
   installState: InstallState
+  installDirectory: string
   artwork?: LibraryGameArtwork
   executablePath?: string
   executableConfidence: ExecutableConfidence
   launchable: boolean
+  hidden: boolean
+  lastPlayedAt?: string
+  lastSeenInstalledAt?: string
+  missingSince?: string
 }
 
 export type LaunchGameResult =

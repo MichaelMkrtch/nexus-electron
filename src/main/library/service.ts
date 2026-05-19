@@ -8,17 +8,21 @@ import {
   type LaunchGameResult,
   type LibraryArtworkOverride,
   type LibraryArtworkOverrideStore,
+  type LibraryGameStore,
   type LibraryGame,
   type LibraryScanProgress,
-  type LibrarySource
+  type LibrarySource,
+  type PersistedGameRecord
 } from './types'
 
 type SpawnProcess = typeof spawn
+type CachedGameRecord = DiscoveredGameRecord | PersistedGameRecord
 
 type CreateLibraryServiceOptions = {
   sources?: LibrarySource[]
   spawnProcess?: SpawnProcess
   artworkOverrides?: LibraryArtworkOverrideStore
+  gameStore?: LibraryGameStore
 }
 
 export type LibraryService = {
@@ -27,18 +31,22 @@ export type LibraryService = {
   launchGame: (gameId: string) => Promise<LaunchGameResult>
   getProgress: () => LibraryScanProgress
   subscribeToProgress: (listener: (progress: LibraryScanProgress) => void) => () => void
+  subscribeToGamesUpdated: (listener: (games: LibraryGame[]) => void) => () => void
 }
 
 export function createLibraryService(options: CreateLibraryServiceOptions = {}): LibraryService {
   const sources = options.sources ?? [createSteamLocalSource()]
   const spawnProcess = options.spawnProcess ?? spawn
   const artworkOverrides = options.artworkOverrides
-  let cachedGames: DiscoveredGameRecord[] = []
+  const gameStore = options.gameStore
+  let cachedGames: CachedGameRecord[] = []
   let currentProgress: LibraryScanProgress = {
     phase: LIBRARY_SCAN_PHASES.idle,
     message: 'Waiting to scan your local library.'
   }
+  let activeRefreshPromise: Promise<LibraryGame[]> | undefined
   const progressListeners = new Set<(progress: LibraryScanProgress) => void>()
+  const gamesUpdatedListeners = new Set<(games: LibraryGame[]) => void>()
 
   function emitProgress(progress: LibraryScanProgress): void {
     currentProgress = progress
@@ -48,7 +56,21 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     }
   }
 
-  async function refreshGames(): Promise<LibraryGame[]> {
+  function emitGamesUpdated(games: LibraryGame[]): void {
+    for (const listener of gamesUpdatedListeners) {
+      listener(games)
+    }
+  }
+
+  function refreshGames(): Promise<LibraryGame[]> {
+    activeRefreshPromise ??= performRefreshGames().finally(() => {
+      activeRefreshPromise = undefined
+    })
+
+    return activeRefreshPromise
+  }
+
+  async function performRefreshGames(): Promise<LibraryGame[]> {
     emitProgress({
       phase: LIBRARY_SCAN_PHASES.discoveringSources,
       message: 'Checking local game sources.'
@@ -70,9 +92,10 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     })
 
     const scannedGames = allGames.flat()
-    cachedGames = dedupeGameRecords(scannedGames).sort((left, right) =>
+    const refreshedGames = dedupeGameRecords(scannedGames).sort((left, right) =>
       left.title.localeCompare(right.title)
     )
+    cachedGames = gameStore?.replaceScannedGames(refreshedGames) ?? refreshedGames
     const libraryGames = buildLibraryGames()
 
     emitProgress({
@@ -85,6 +108,7 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
       total: libraryGames.length
     })
 
+    emitGamesUpdated(libraryGames)
     return libraryGames
   }
 
@@ -99,6 +123,20 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
       return buildLibraryGames()
     }
 
+    const persistedGames = gameStore?.list() ?? []
+    if (persistedGames.length > 0) {
+      cachedGames = persistedGames
+      emitProgress({
+        phase: LIBRARY_SCAN_PHASES.complete,
+        message: `Loaded ${persistedGames.length} local games from saved library.`,
+        current: persistedGames.length,
+        total: persistedGames.length
+      })
+      const libraryGames = buildLibraryGames()
+      scheduleBackgroundRefresh()
+      return libraryGames
+    }
+
     return refreshGames()
   }
 
@@ -110,6 +148,10 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     const game = await getGameById(gameId)
     if (!game) {
       return { ok: false, error: `No installed game found for id "${gameId}".` }
+    }
+
+    if (game.installState !== 'installed') {
+      return { ok: false, error: `"${game.title}" is not currently installed.` }
     }
 
     if (!game.launchStrategy) {
@@ -131,6 +173,12 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
           spawnProcess
         })
       }
+
+      const playedAt = new Date().toISOString()
+      gameStore?.markPlayed(game.id, playedAt)
+      cachedGames = cachedGames.map((cachedGame) =>
+        cachedGame.id === game.id ? { ...cachedGame, lastPlayedAt: playedAt } : cachedGame
+      )
 
       return { ok: true, strategy: game.launchStrategy.type }
     } catch (error) {
@@ -154,7 +202,21 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
       return () => {
         progressListeners.delete(listener)
       }
+    },
+    subscribeToGamesUpdated(listener) {
+      gamesUpdatedListeners.add(listener)
+      return () => {
+        gamesUpdatedListeners.delete(listener)
+      }
     }
+  }
+
+  function scheduleBackgroundRefresh(): void {
+    if (!gameStore || activeRefreshPromise) return
+
+    setTimeout(() => {
+      void refreshGames().catch(() => undefined)
+    }, 0)
   }
 
   function buildLibraryGames(): LibraryGame[] {
@@ -162,9 +224,9 @@ export function createLibraryService(options: CreateLibraryServiceOptions = {}):
     return cachedGames.map((game) => toLibraryGame(game, overridesByGameId.get(game.id)))
   }
 
-  async function getGameById(gameId: string): Promise<DiscoveredGameRecord | undefined> {
+  async function getGameById(gameId: string): Promise<CachedGameRecord | undefined> {
     if (cachedGames.length === 0) {
-      await refreshGames()
+      await listGames()
     }
 
     return cachedGames.find((game) => game.id === gameId)
@@ -209,7 +271,7 @@ async function spawnDetachedProcess(options: {
 }
 
 function toLibraryGame(
-  game: DiscoveredGameRecord,
+  game: CachedGameRecord,
   artworkOverrides: LibraryArtworkOverride[] = []
 ): LibraryGame {
   const artwork = { ...game.artwork }
@@ -227,15 +289,20 @@ function toLibraryGame(
     title: game.title,
     source: game.source,
     installState: game.installState,
+    installDirectory: game.installDirectory,
     artwork: Object.keys(artwork).length > 0 ? artwork : undefined,
     executablePath: game.executablePath,
     executableConfidence: game.executableConfidence,
-    launchable: game.launchStrategy !== null
+    launchable: game.installState === 'installed' && game.launchStrategy !== null,
+    hidden: 'hidden' in game ? game.hidden : false,
+    lastPlayedAt: 'lastPlayedAt' in game ? game.lastPlayedAt : undefined,
+    lastSeenInstalledAt: 'lastSeenInstalledAt' in game ? game.lastSeenInstalledAt : undefined,
+    missingSince: 'missingSince' in game ? game.missingSince : undefined
   }
 }
 
 function getArtworkOverridesByGameId(
-  games: DiscoveredGameRecord[],
+  games: CachedGameRecord[],
   store: LibraryArtworkOverrideStore | undefined
 ): Map<string, LibraryArtworkOverride[]> {
   const overridesByGameId = new Map<string, LibraryArtworkOverride[]>()

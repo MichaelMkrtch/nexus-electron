@@ -25,6 +25,20 @@ const api = {
         ipcRenderer.off('library:scan-progress', handleProgress)
       }
     },
+    onGamesUpdated: (listener: (games: LibraryGame[]) => void): (() => void) => {
+      const handleGamesUpdated = (
+        _event: Electron.IpcRendererEvent,
+        games: LibraryGame[]
+      ): void => {
+        listener(games)
+      }
+
+      ipcRenderer.on('library:games-updated', handleGamesUpdated)
+
+      return () => {
+        ipcRenderer.off('library:games-updated', handleGamesUpdated)
+      }
+    },
     launchGame: (gameId: string) =>
       ipcRenderer.invoke('library:launch-game', gameId) as Promise<LaunchGameResult>
   },

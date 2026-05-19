@@ -8,6 +8,7 @@ import { createArtworkOverrideStore } from './artwork/overrides-store'
 import { createSteamGridDbApiKeyLoader, createSteamGridDbClient } from './artwork/steamgriddb'
 import { createNexusDatabase } from './database/client'
 import { ARTWORK_PROTOCOL, artworkUrlToPath, isAllowedArtworkPath } from './library/artwork-url'
+import { createLibraryGameStore } from './library/game-store'
 import { createLibraryService, type LibraryService } from './library/service'
 
 const interfaceUrl = process.env.INTERFACE_DEV_URL
@@ -50,9 +51,14 @@ function createWindow(libraryService: LibraryService): void {
     if (mainWindow.isDestroyed()) return
     mainWindow.webContents.send('library:scan-progress', progress)
   })
+  const unsubscribeFromLibraryUpdates = libraryService.subscribeToGamesUpdated((games) => {
+    if (mainWindow.isDestroyed()) return
+    mainWindow.webContents.send('library:games-updated', games)
+  })
 
   mainWindow.on('closed', () => {
     unsubscribeFromLibraryProgress()
+    unsubscribeFromLibraryUpdates()
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -74,13 +80,15 @@ app.whenReady().then(() => {
   const userDataPath = app.getPath('userData')
   const database = createNexusDatabase(userDataPath)
   const artworkOverrideStore = createArtworkOverrideStore(database)
+  const gameStore = createLibraryGameStore(database)
   const artworkOverrideService = createArtworkOverrideService({
     userDataPath,
     store: artworkOverrideStore,
     dialog
   })
   const libraryService = createLibraryService({
-    artworkOverrides: artworkOverrideService
+    artworkOverrides: artworkOverrideService,
+    gameStore
   })
   const steamGridDbClient = createSteamGridDbClient({
     getApiKey: createSteamGridDbApiKeyLoader(() => userDataPath)

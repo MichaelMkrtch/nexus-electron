@@ -15,7 +15,9 @@ import {
   LIBRARY_SOURCES,
   type LibraryScanProgress,
   type DiscoveredGameRecord,
-  type LibrarySource
+  type LibraryGameStore,
+  type LibrarySource,
+  type PersistedGameRecord
 } from './types'
 
 const tempRoots: string[] = []
@@ -65,6 +67,46 @@ function createSteamGame(overrides: Partial<DiscoveredGameRecord> = {}): Discove
       steamExecutablePath: 'C:\\Program Files (x86)\\Steam\\steam.exe'
     },
     ...overrides
+  }
+}
+
+function createGameStore(
+  persistedGames: DiscoveredGameRecord[] = [],
+  options: {
+    onReplaceScannedGames?: (games: DiscoveredGameRecord[]) => void
+    onMarkPlayed?: (gameId: string, playedAt: string) => void
+  } = {}
+): LibraryGameStore {
+  let records = persistedGames.map(toPersistedGameRecord)
+
+  return {
+    list() {
+      return records
+    },
+    replaceScannedGames(games) {
+      options.onReplaceScannedGames?.(games)
+      records = games.map(toPersistedGameRecord)
+      return records
+    },
+    markPlayed(gameId, playedAt) {
+      options.onMarkPlayed?.(gameId, playedAt)
+      records = records.map((game) =>
+        game.id === gameId ? { ...game, lastPlayedAt: playedAt } : game
+      )
+    }
+  }
+}
+
+function toPersistedGameRecord(game: DiscoveredGameRecord): PersistedGameRecord {
+  const now = '2026-05-19T00:00:00.000Z'
+
+  return {
+    ...game,
+    hidden: false,
+    firstDiscoveredAt: now,
+    lastScannedAt: now,
+    lastSeenInstalledAt: now,
+    updatedAt: now
   }
 }
 
@@ -174,6 +216,144 @@ describe('createLibraryService', () => {
       current: 1,
       total: 1
     })
+  })
+
+  it('loads persisted games without running a fresh source scan', async () => {
+    let sourceScanCount = 0
+    const service = createLibraryService({
+      sources: [
+        createSource([], {
+          onListGames() {
+            sourceScanCount += 1
+          }
+        })
+      ],
+      gameStore: createGameStore([createSteamGame()])
+    })
+
+    const games = await service.listGames()
+
+    expect(sourceScanCount).toBe(0)
+    expect(games).toHaveLength(1)
+    expect(games[0]).toMatchObject({
+      id: 'steam:1091500',
+      installDirectory: 'C:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077',
+      hidden: false
+    })
+    expect(service.getProgress()).toEqual({
+      phase: LIBRARY_SCAN_PHASES.complete,
+      message: 'Loaded 1 local games from saved library.',
+      current: 1,
+      total: 1
+    })
+  })
+
+  it('publishes a game update when the saved library is refreshed in the background', async () => {
+    const updatedGames: Array<{ id: string }[]> = []
+    const service = createLibraryService({
+      sources: [
+        createSource([
+          createSteamGame(),
+          createSteamGame({
+            id: 'steam:292030',
+            title: 'The Witcher 3: Wild Hunt'
+          })
+        ])
+      ],
+      gameStore: createGameStore([createSteamGame()])
+    })
+    const unsubscribe = service.subscribeToGamesUpdated((games) => {
+      updatedGames.push(games)
+    })
+
+    const initialGames = await service.listGames()
+    expect(initialGames.map((game) => game.id)).toEqual(['steam:1091500'])
+
+    await waitForCondition(() => updatedGames.length > 0)
+    unsubscribe()
+
+    expect(updatedGames.at(-1)?.map((game) => game.id)).toEqual(['steam:1091500', 'steam:292030'])
+  })
+
+  it('returns missing persisted games as non-launchable', async () => {
+    const service = createLibraryService({
+      sources: [createSource([])],
+      gameStore: {
+        ...createGameStore(),
+        list() {
+          return [
+            {
+              ...toPersistedGameRecord(createSteamGame()),
+              installState: INSTALL_STATES.missing,
+              missingSince: '2026-05-19T12:00:00.000Z'
+            }
+          ]
+        }
+      }
+    })
+
+    const games = await service.listGames()
+
+    expect(games[0]).toMatchObject({
+      installState: INSTALL_STATES.missing,
+      launchable: false,
+      missingSince: '2026-05-19T12:00:00.000Z'
+    })
+    await expect(service.launchGame('steam:1091500')).resolves.toEqual({
+      ok: false,
+      error: '"Cyberpunk 2077" is not currently installed.'
+    })
+  })
+
+  it('persists refreshed scan results in the game store', async () => {
+    let savedGames: DiscoveredGameRecord[] = []
+    const service = createLibraryService({
+      sources: [createSource([createSteamGame()])],
+      gameStore: createGameStore([], {
+        onReplaceScannedGames(games) {
+          savedGames = games
+        }
+      })
+    })
+
+    await service.refreshGames()
+
+    expect(savedGames).toHaveLength(1)
+    expect(savedGames[0]).toMatchObject({
+      id: 'steam:1091500',
+      executablePath: 'C:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077\\Cyberpunk2077.exe'
+    })
+  })
+
+  it('updates recently played metadata after a successful launch', async () => {
+    const markedPlayed: Array<{ gameId: string; playedAt: string }> = []
+    const game = createSteamGame()
+    const service = createLibraryService({
+      sources: [createSource([])],
+      gameStore: createGameStore([game], {
+        onMarkPlayed(gameId, playedAt) {
+          markedPlayed.push({ gameId, playedAt })
+        }
+      }),
+      spawnProcess() {
+        const child = new FakeChildProcess()
+        queueMicrotask(() => {
+          child.emit('spawn')
+        })
+        return child as never
+      }
+    })
+
+    await expect(service.launchGame(game.id)).resolves.toEqual({
+      ok: true,
+      strategy: LAUNCH_STRATEGIES.steamAppLaunch
+    })
+
+    expect(markedPlayed).toHaveLength(1)
+    expect(markedPlayed[0]?.gameId).toBe(game.id)
+
+    const games = await service.listGames()
+    expect(games[0]?.lastPlayedAt).toBe(markedPlayed[0]?.playedAt)
   })
 
   it('deduplicates discovered games by stable game id before returning them', async () => {
@@ -343,4 +523,13 @@ async function writeSteamGameFixture(options: {
 }
 `
   )
+}
+
+async function waitForCondition(condition: () => boolean): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (condition()) return
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+
+  throw new Error('Timed out waiting for condition.')
 }

@@ -9,6 +9,7 @@ type NexusApi = {
     refreshGames: () => Promise<LibraryGame[]>
     getScanProgress: () => Promise<LibraryScanProgress>
     onScanProgress: (listener: (progress: LibraryScanProgress) => void) => () => void
+    onGamesUpdated: (listener: (games: LibraryGame[]) => void) => () => void
     launchGame: (gameId: string) => Promise<LaunchGameResult>
   }
   artwork: {

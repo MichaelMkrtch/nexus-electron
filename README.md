@@ -20,6 +20,16 @@ $ npm install
 $ npm run dev
 ```
 
+### Local API Keys
+
+SteamGridDB artwork lookup runs in the Electron main process so API keys are not exposed to
+the renderer. For development, set `STEAMGRIDDB_API_KEY` before starting the app. For a persistent
+local key, put the raw key in:
+
+```text
+%APPDATA%\nexus\secrets\steamgriddb-api-key.txt
+```
+
 ### Build
 
 ```bash

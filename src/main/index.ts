@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { createSteamGridDbApiKeyLoader, createSteamGridDbClient } from './artwork/steamgriddb'
 import { ARTWORK_PROTOCOL, artworkUrlToPath, isAllowedArtworkPath } from './library/artwork-url'
 import { createLibraryService } from './library/service'
 
@@ -68,6 +69,9 @@ function createWindow(): void {
 app.whenReady().then(() => {
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
+  const steamGridDbClient = createSteamGridDbClient({
+    getApiKey: createSteamGridDbApiKeyLoader(() => app.getPath('userData'))
+  })
 
   // Default open or close DevTools by F12 in development
   // and ignore CommandOrControl + R in production.
@@ -89,6 +93,7 @@ app.whenReady().then(() => {
   ipcMain.removeHandler('library:refresh-games')
   ipcMain.removeHandler('library:launch-game')
   ipcMain.removeHandler('library:get-scan-progress')
+  ipcMain.removeHandler('artwork:list-square-grid-options')
 
   ipcMain.handle('library:list-games', () => libraryService.listGames())
   ipcMain.handle('library:refresh-games', () => libraryService.refreshGames())
@@ -96,6 +101,9 @@ app.whenReady().then(() => {
     libraryService.launchGame(gameId)
   )
   ipcMain.handle('library:get-scan-progress', () => libraryService.getProgress())
+  ipcMain.handle('artwork:list-square-grid-options', (_event, gameId: string) =>
+    steamGridDbClient.listSquareGridOptions(gameId)
+  )
 
   createWindow()
 

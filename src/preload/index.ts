@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { ListSquareGridOptionsResult } from '../main/artwork/steamgriddb'
 import type { LaunchGameResult, LibraryGame, LibraryScanProgress } from '../main/library/types'
 
 // Custom APIs for renderer
@@ -25,6 +26,13 @@ const api = {
     },
     launchGame: (gameId: string) =>
       ipcRenderer.invoke('library:launch-game', gameId) as Promise<LaunchGameResult>
+  },
+  artwork: {
+    listSquareGridOptions: (gameId: string) =>
+      ipcRenderer.invoke(
+        'artwork:list-square-grid-options',
+        gameId
+      ) as Promise<ListSquareGridOptionsResult>
   }
 }
 
